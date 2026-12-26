@@ -1,0 +1,57 @@
+name: 每日同步中文作品集合并记录
+
+on:
+  schedule:
+    - cron: '27 10 * * *' # 18:27 in Beijing
+  workflow_dispatch:
+    inputs:
+      rebuild:
+        description: 即使记录未变化也重新构建 Pages
+        type: boolean
+        default: false
+
+concurrency:
+  group: portfolio-merged-prs
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pages: write
+
+jobs:
+  sync:
+    if: github.repository == 'dvd233/dvd233.github.io' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: 验证分页、归属、渲染和旧记录保护
+        run: node --test .github/portfolio/sync.test.mjs
+
+      - name: 核对 GitHub 主页并生成三页
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/portfolio/sync.mjs
+
+      - name: 仅提交有变化的页面
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add -- index.html about-me/index.html read/index.html
+          git diff --cached --check
+          if ! git diff --cached --quiet; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m '同步中文作品集的公开合并记录与统计'
+            git push origin HEAD:refs/heads/main
+          fi
+          test "$(git rev-parse HEAD)" = "$(git ls-remote origin refs/heads/main | cut -f1)"
+
+      - name: 核对 Pages 构建和三个访客入口
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REBUILD: ${{ inputs.rebuild }}
+        run: node .github/portfolio/pages.mjs
